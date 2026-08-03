@@ -1,0 +1,8 @@
+apiVersion: compute.sim.io/v1
+kind: VirtualMachine
+metadata:
+  name: vm-test
+  namespace: default
+spec:
+  hostname: vm-test
+  subnetRef: laboratorio

@@ -1,0 +1,43 @@
+apiVersion: compute.sim.io/v1
+kind: IPAddress
+metadata:
+  labels:
+    app.kubernetes.io/name: dhcp
+    app.kubernetes.io/managed-by: kustomize
+  name: ip-01
+  namespace: default
+spec:
+  # TODO(user): Add fields here
+  addresses:
+    - ip: 192.168.100.6
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+
+    - ip: 192.168.100.7
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+
+    - ip: 192.168.100.8
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+    
+    - ip: 192.168.100.8
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+
+    - ip: 192.168.100.8
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+
+    - ip: 192.168.100.8
+      gateway: 192.168.100.1
+      status: free
+      assignedTo: "none"
+
+
+

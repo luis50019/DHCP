@@ -8,4 +8,23 @@ layout:
 - go.kubebuilder.io/v4
 projectName: dhcp
 repo: github.com/luis50019/DHCP
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: sim.io
+  group: compute
+  kind: VirtualMachine
+  path: github.com/luis50019/DHCP/api/v1
+  version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: sim.io
+  group: compute
+  kind: IPAddress
+  path: github.com/luis50019/DHCP/api/v1
+  version: v1
 version: "3"

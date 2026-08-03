@@ -1,0 +1,12 @@
+apiVersion: compute.sim.io/v1
+kind: VirtualMachine
+metadata:
+  labels:
+    app.kubernetes.io/name: dhcp
+    app.kubernetes.io/managed-by: kustomize
+  name: vm-test
+  namespace: default
+spec:
+  # TODO(user): Add fields here
+  hostname: vm-test
+  subnetRef: subnet-1

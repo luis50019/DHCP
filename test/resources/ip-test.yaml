@@ -1,0 +1,7 @@
+apiVersion: compute.sim.io/v1
+kind: IPAddress
+metadata:
+  name: ip-10-0-0-10
+spec:
+  address: "10.0.0.10"
+  subnet: "laboratorio"
