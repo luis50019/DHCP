@@ -24,17 +24,17 @@ spec:
       status: free
       assignedTo: "none"
     
-    - ip: 192.168.100.8
+    - ip: 192.168.100.9
       gateway: 192.168.100.1
       status: free
       assignedTo: "none"
 
-    - ip: 192.168.100.8
+    - ip: 192.168.100.10
       gateway: 192.168.100.1
       status: free
       assignedTo: "none"
 
-    - ip: 192.168.100.8
+    - ip: 192.168.100.11
       gateway: 192.168.100.1
       status: free
       assignedTo: "none"

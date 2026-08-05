@@ -115,7 +115,16 @@ func (r *VirtualMachineReconciler) Reconcile(
 				Requeue: true,
 			}, nil
 		}
+
 		// llamando a la funcion reconcileConfigMap
+
+		if err := r.reconcileConfigMap(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		if err := r.reconcilePod(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
 
 		if err := r.reconcileIPAddress(ctx, vm); err != nil {
 			return ctrl.Result{}, err
@@ -136,68 +145,222 @@ func (r *VirtualMachineReconciler) Reconcile(
 			"namespace",
 			vm.Namespace,
 		)
+
+		if err := r.releaseIPAddress(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		if err := r.cleanupResources(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		controllerutil.RemoveFinalizer(
+			vm,
+			virtualMachineFinalizer,
+		)
+
+		if err := r.Update(ctx, vm); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		logger.Info(
+			"Ip liberada",
+			"name",
+			vm.Name,
+			"namespace",
+			vm.Namespace,
+		)
+
+		return ctrl.Result{}, nil
+
 	}
 
 	return ctrl.Result{}, nil
 }
 
-func (r *VirtualMachineReconciler) reconcileIPAddress(
+// releaseIPAddress busca la IP asignada a la VirtualMachine
+// y cambia su estado de "allocated" a "free".
+func (r *VirtualMachineReconciler) releaseIPAddress(
 	ctx context.Context,
 	vm *computev1.VirtualMachine,
 ) error {
-	if vm.Status.AssignedIP != "" {
-		return nil
-	}
 	logger := logf.FromContext(ctx)
 
-	// Obtener el recurso IPAddress que contiene
-	// la lista de direcciones disponibles
+	// Si la VM no tiene una IP asignada,
+	// no hay ninguna dirección que liberar.
+	if vm.Status.AssignedIP == "" {
+		logger.Info(
+			"La VirtualMachine no tiene una IP asignada",
+			"name",
+			vm.Name,
+			"namespace",
+			vm.Namespace,
+		)
+
+		return nil
+	}
+
+	// Obtener el recurso IPAddress.
 	ipAddress := &computev1.IPAddress{}
 
 	if err := r.Get(
 		ctx,
 		types.NamespacedName{
 			Name:      "ip-01",
-			Namespace: "default",
+			Namespace: vm.Namespace,
 		},
 		ipAddress,
 	); err != nil {
 		return err
 	}
 
-	// Buscar la primera IP cuyo estado sea "free".
-	// TODO: modifcar para ahora usar el indice
-	var indexIpAddress int = -1
-
+	// Buscar la IP que está asignada a la VM.
 	for i := range ipAddress.Spec.Addresses {
 		ip := &ipAddress.Spec.Addresses[i]
 
-		if ip.Status == "free" {
-			indexIpAddress = i
+		// Comparar la IP almacenada en el status
+		// con las IP disponibles.
+		if ip.IP == vm.Status.AssignedIP {
+			// Liberar la dirección.
+			ip.Status = "free"
+
+			// Indicar que ya no pertenece
+			// a ninguna VirtualMachine.
+			ip.AssignedTo = "none"
+
+			// Guardar los cambios en Kubernetes.
+			if err := r.Update(
+				ctx,
+				ipAddress,
+			); err != nil {
+				return err
+			}
+
+			logger.Info(
+				"IP liberada correctamente",
+				"ip",
+				ip.IP,
+				"virtualMachine",
+				vm.Name,
+			)
+
+			return nil
+		}
+	}
+
+	logger.Info(
+		"No se encontró la IP asignada",
+		"ip",
+		vm.Status.AssignedIP,
+		"virtualMachine",
+		vm.Name,
+	)
+
+	return nil
+}
+
+func (r *VirtualMachineReconciler) reconcileIPAddress(
+	ctx context.Context,
+	vm *computev1.VirtualMachine,
+) error {
+	logger := logf.FromContext(ctx)
+
+	// Obtener el recurso IPAddress.
+	ipAddress := &computev1.IPAddress{}
+
+	if err := r.Get(
+		ctx,
+		types.NamespacedName{
+			Name:      "ip-01",
+			Namespace: vm.Namespace,
+		},
+		ipAddress,
+	); err != nil {
+		return err
+	}
+
+	// Si la VM ya tiene una IP, verificar que la IP
+	// esté marcada correctamente como allocated.
+	if vm.Status.AssignedIP != "" {
+		for i := range ipAddress.Spec.Addresses {
+			ip := &ipAddress.Spec.Addresses[i]
+
+			if ip.IP == vm.Status.AssignedIP {
+				// Si ya está asignada correctamente,
+				// no hay nada más que hacer.
+				if ip.Status == "allocated" &&
+					ip.AssignedTo == vm.Name {
+					return nil
+				}
+
+				// Corregir el estado de la IP.
+				ip.Status = "allocated"
+				ip.AssignedTo = vm.Name
+
+				if err := r.Update(
+					ctx,
+					ipAddress,
+				); err != nil {
+					return err
+				}
+
+				logger.Info(
+					"Estado de IP sincronizado",
+					"ip",
+					ip.IP,
+					"virtualMachine",
+					vm.Name,
+				)
+
+				return nil
+			}
+		}
+
+		// La VM tiene una IP, pero no existe
+		// dentro del recurso IPAddress.
+		logger.Info(
+			"La IP de la VM no existe en IPAddress",
+			"ip",
+			vm.Status.AssignedIP,
+			"virtualMachine",
+			vm.Name,
+		)
+
+		return nil
+	}
+
+	// La VM todavía no tiene una IP.
+	// Buscar la primera dirección libre.
+	indexIPAddress := -1
+
+	for i := range ipAddress.Spec.Addresses {
+		if ipAddress.Spec.Addresses[i].Status == "free" {
+			indexIPAddress = i
 			break
 		}
 	}
 
-	// Si no existe una IP libre, no podemos asignar una.
-	if indexIpAddress == -1 {
+	// No hay direcciones disponibles.
+	if indexIPAddress == -1 {
 		logger.Info(
-			"Sin ips disponible",
-			"name",
+			"No hay direcciones IP disponibles",
+			"virtualMachine",
 			vm.Name,
 			"namespace",
 			vm.Namespace,
 		)
+
 		return nil
 	}
 
-	// Cambiar el estado de la IP.
-	ipAddress.Spec.Addresses[indexIpAddress].Status = "allocated"
+	// Obtener la IP seleccionada.
+	assignedIP := ipAddress.Spec.Addresses[indexIPAddress].IP
 
-	// Registrar el nombre de la VirtualMachine
-	// que utiliza la IP.
-	ipAddress.Spec.Addresses[indexIpAddress].AssignedTo = vm.Name
+	// Marcar la IP como ocupada.
+	ipAddress.Spec.Addresses[indexIPAddress].Status = "allocated"
+	ipAddress.Spec.Addresses[indexIPAddress].AssignedTo = vm.Name
 
-	// Guardar el nuevo estado en Kubernetes.
+	// Guardar el cambio en IPAddress.
 	if err := r.Update(
 		ctx,
 		ipAddress,
@@ -205,12 +368,10 @@ func (r *VirtualMachineReconciler) reconcileIPAddress(
 		return err
 	}
 
-	// Guardar la dirección asignada en la VM.
-	vm.Status.AssignedIP = ipAddress.Spec.Addresses[indexIpAddress].IP
-	// Cambiar el estado de la VM a Bound.
+	// Guardar la IP en el status de la VM.
+	vm.Status.AssignedIP = assignedIP
 	vm.Status.Phase = "Bound"
 
-	// Actualizar el status de la VirtualMachine.
 	if err := r.Status().Update(
 		ctx,
 		vm,
@@ -218,58 +379,30 @@ func (r *VirtualMachineReconciler) reconcileIPAddress(
 		return err
 	}
 
-	// Obtener el ConfigMap para escribir la IP.
-	configMap := &corev1.ConfigMap{}
-
-	configMapName := vm.Name + "-dhcp"
-
-	if err := r.Get(
-		ctx,
-		types.NamespacedName{
-			Name:      configMapName,
-			Namespace: vm.Namespace,
-		},
-		configMap,
-	); err != nil {
-		return err
-	}
-
-	// Si Data no existe, crear el mapa.
-	if configMap.Data == nil {
-		configMap.Data = make(map[string]string)
-	}
-
-	// Escribir la dirección IP dentro de ip.txt.
-	configMap.Data["ip.txt"] = ipAddress.Spec.Addresses[indexIpAddress].IP
-
-	// Actualizar el ConfigMap.
-	if err := r.Update(
-		ctx,
-		configMap,
-	); err != nil {
-		return err
-	}
+	logger.Info(
+		"IP asignada correctamente",
+		"ip",
+		assignedIP,
+		"virtualMachine",
+		vm.Name,
+	)
 
 	return nil
 }
 
-// funciona configMap
+// funcion reconcileConfigMap
 func (r *VirtualMachineReconciler) reconcileConfigMap(
 	ctx context.Context,
 	vm *computev1.VirtualMachine,
 ) error {
-	// El ConfigMap tendrá el mismo nombre de la VM pero le agregamos dhcp
+	// Obtener el logger del contexto.
 	logger := logf.FromContext(ctx)
-	configMapName := vm.Name + "-dhcp"
-	logger.Info(
-		"nombre: ",
-		"name",
-		configMapName,
-		"namespace",
-		vm.Namespace,
-	)
 
-	// Crear el objeto que representará el ConfigMap.
+	// El ConfigMap tendrá el mismo nombre de la VM
+	// seguido del sufijo "-dhcp".
+	configMapName := vm.Name + "-dhcp"
+
+	// Crear el objeto que representa el ConfigMap.
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
@@ -277,22 +410,27 @@ func (r *VirtualMachineReconciler) reconcileConfigMap(
 		},
 	}
 
-	// CreateOrUpdate evita que el controlador falle
-	// si el ConfigMap ya existe.
-	_, err := controllerutil.CreateOrUpdate(
+	// Crear el ConfigMap si no existe o actualizarlo
+	// si ya fue creado anteriormente.
+	operationResult, err := controllerutil.CreateOrUpdate(
 		ctx,
 		r.Client,
 		configMap,
 		func() error {
-			// Si el mapa Data todavía no existe, crearlo.
+			// Inicializar el mapa Data si todavía no existe.
 			if configMap.Data == nil {
 				configMap.Data = make(map[string]string)
 			}
 
-			// Crear ip.txt vacío solamente si todavía
+			// Si la VirtualMachine todavía no tiene una IP,
+			// ip.txt quedará vacío.
+			//
+			// Cuando la IP sea asignada, esta misma función
+			// actualizará ip.txt con la dirección obtenida.
 			configMap.Data["ip.txt"] = vm.Status.AssignedIP
-			// Indicar que el ConfigMap pertenece
-			// a esta VirtualMachine.
+
+			// Registrar la VirtualMachine como propietaria
+			// del ConfigMap.
 			return controllerutil.SetControllerReference(
 				vm,
 				configMap,
@@ -301,7 +439,23 @@ func (r *VirtualMachineReconciler) reconcileConfigMap(
 		},
 	)
 
-	return err
+	if err != nil {
+		return err
+	}
+
+	logger.Info(
+		"ConfigMap reconciliado correctamente",
+		"name",
+		configMapName,
+		"namespace",
+		vm.Namespace,
+		"operation",
+		string(operationResult),
+		"assignedIP",
+		vm.Status.AssignedIP,
+	)
+
+	return nil
 }
 
 func (r *VirtualMachineReconciler) reconcilePod(
@@ -347,13 +501,21 @@ func (r *VirtualMachineReconciler) reconcilePod(
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
 				{
-					Name:  "dhcp",
-					Image: "busybox:1.37",
+					Name:  "dhcp-client",
+					Image: "alpine:latest",
 
-					Command: []string{
-						"sh",
-						"-c",
-						"while true; do cat /etc/dhcp/ip.txt; sleep 10; done",
+					Command: []string{"/bin/sh", "-c"},
+					Args: []string{`
+						echo "[DHCP Client] Inicializando interfaz de red..."
+							while true; do
+								if [ -s /etc/dhcp/ip.txt ]; then
+									CURRENT_IP=$(cat /etc/dhcp/ip.txt)
+									echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] [DHCP Client] Estado de red: Asignado (IP: $CURRENT_IP)"
+								else
+									echo "[$(date -u +'%Y-%m-%dT%H:%M:%SZ')] [DHCP Client] Estado de red: Solicitando asignacion DHCP..."
+								fi
+								sleep 5
+							done`,
 					},
 
 					VolumeMounts: []corev1.VolumeMount{
@@ -395,9 +557,44 @@ func (r *VirtualMachineReconciler) reconcilePod(
 	return r.Create(ctx, pod)
 }
 
+func (r *VirtualMachineReconciler) cleanupResources(
+	ctx context.Context,
+	vm *computev1.VirtualMachine,
+) error {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      vm.Name + "-dhcp",
+			Namespace: vm.Namespace,
+		},
+	}
+
+	if err := client.IgnoreNotFound(
+		r.Delete(ctx, pod),
+	); err != nil {
+		return err
+	}
+
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      vm.Name + "-dhcp",
+			Namespace: vm.Namespace,
+		},
+	}
+
+	if err := client.IgnoreNotFound(
+		r.Delete(ctx, configMap),
+	); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (r *VirtualMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&computev1.VirtualMachine{}).
+		Owns(&corev1.Pod{}).
+		Owns(&corev1.ConfigMap{}).
 		Named("virtualmachine").
 		Complete(r)
 }

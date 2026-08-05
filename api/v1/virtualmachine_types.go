@@ -61,6 +61,7 @@ type VirtualMachineStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:resource:shortName=vm
 // +kubebuilder:subresource:status
 
 // VirtualMachine is the Schema for the virtualmachines API

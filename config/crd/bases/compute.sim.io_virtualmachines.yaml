@@ -11,6 +11,8 @@ spec:
     kind: VirtualMachine
     listKind: VirtualMachineList
     plural: virtualmachines
+    shortNames:
+    - vm
     singular: virtualmachine
   scope: Namespaced
   versions:
